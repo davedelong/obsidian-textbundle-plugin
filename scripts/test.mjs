@@ -51,7 +51,11 @@ await esbuild.build({
 	external: ["node:test", "node:assert", "node:assert/strict"],
 });
 
-const result = spawnSync(process.execPath, ["--test", "tests-dist"], {
+// Pass the files by name: newer Node versions don't search a folder given to --test.
+const testFiles = readdirSync("tests-dist")
+	.filter((name) => name.endsWith(".test.cjs"))
+	.map((name) => join("tests-dist", name));
+const result = spawnSync(process.execPath, ["--test", ...testFiles], {
 	stdio: "inherit",
 });
 process.exit(result.status ?? 1);
