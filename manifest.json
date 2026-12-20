@@ -1,7 +1,7 @@
 {
 	"id": "textbundle",
 	"name": "TextBundle",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"minAppVersion": "1.6.6",
 	"description": "Read and write TextBundle and TextPack files on desktop and iOS.",
 	"author": "Dave DeLong",
