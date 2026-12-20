@@ -104,6 +104,11 @@ export function vaultFilesOnClipboard(app: App, data: DataTransfer | null): { fi
 const EXTENSION_CLASS = "textbundle-ext";
 const SINGLE_CLASS = "textbundle-single";
 const BUNDLE_ROW_SELECTOR = '.nav-folder-title[data-path$=".textbundle" i]';
+const PACK_TAG_SELECTOR = '.nav-file-title[data-path$=".textpack" i] .nav-file-tag';
+/** Marks the type tags this plugin adds or relabels. Obsidian's .nav-file-tag styles them. */
+const TAG_CLASS = "textbundle-tag";
+const BUNDLE_TAG = "tb";
+const PACK_TAG = "tp";
 
 export interface BundleRowLook {
 	/** Show the bundle as one item instead of a folder. */
@@ -172,6 +177,12 @@ export class BundleRowDecorator {
 				const title = span.parentElement;
 				if (title && !title.isContentEditable) joinTitle(title);
 			});
+			container.querySelectorAll(`.nav-folder-title .${TAG_CLASS}`).forEach((tag) => tag.remove());
+			container.querySelectorAll<HTMLElement>(`${PACK_TAG_SELECTOR}.${TAG_CLASS}`).forEach((tag) => {
+				const path = tag.closest<HTMLElement>(".nav-file-title")?.dataset.path ?? "";
+				tag.removeClass(TAG_CLASS);
+				tag.setText(path.slice(path.lastIndexOf(".") + 1));
+			});
 		}
 		this.observers.clear();
 	}
@@ -187,10 +198,23 @@ export class BundleRowDecorator {
 			if (!path) return;
 			const look = this.lookFor(path);
 			row.toggleClass(SINGLE_CLASS, look.single);
+			setBundleTag(row, look.single);
 			const title = row.querySelector<HTMLElement>(".nav-folder-title-content");
 			if (!title || title.isContentEditable) return;
 			if (look.single && look.hideExtension) splitTitle(title);
 			else joinTitle(title);
 		});
+		// Obsidian labels a .textpack file "TEXTPACK"; shorten it to "TP".
+		container.querySelectorAll<HTMLElement>(PACK_TAG_SELECTOR).forEach((tag) => {
+			if (tag.textContent !== PACK_TAG) tag.setText(PACK_TAG);
+			tag.addClass(TAG_CLASS);
+		});
 	}
+}
+
+/** Gives a bundle shown as a single file a "TB" tag, like the type tag Obsidian gives other files. */
+function setBundleTag(row: HTMLElement, show: boolean): void {
+	const tag = row.querySelector(`:scope > .${TAG_CLASS}`);
+	if (show && !tag) row.createDiv({ cls: ["nav-file-tag", TAG_CLASS], text: BUNDLE_TAG });
+	else if (!show && tag) tag.remove();
 }

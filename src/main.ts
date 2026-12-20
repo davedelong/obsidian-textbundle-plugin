@@ -1,5 +1,5 @@
-import { Keymap, MarkdownView, Menu, Notice, Platform, Plugin, TFile, TFolder, type Editor, type MarkdownFileInfo, type PaneType, type TAbstractFile } from "obsidian";
-import { assetCandidates, BundleRowDecorator, bundleRowAt, draggedVaultItems, focusedExplorerBundle, showDropHover, vaultFilesOnClipboard } from "./explorer";
+import { Keymap, MarkdownView, Menu, MenuItem, Notice, Platform, Plugin, TFile, TFolder, type Editor, type MarkdownFileInfo, type PaneType, type TAbstractFile } from "obsidian";
+import { assetCandidates, BundleRowDecorator, bundleRowAt, isBundleFolder, draggedVaultItems, focusedExplorerBundle, showDropHover, vaultFilesOnClipboard } from "./explorer";
 import { copyVaultFilesToAssets, embedAssetsInNote, filesFromTransfer, pasteIntoBundle, saveFilesToAssets } from "./paste";
 import { bundleFromPickedFiles, pickFiles } from "./picker";
 import { DEFAULT_SETTINGS, TextBundleSettingTab, type TextBundleSettings } from "./settings";
@@ -19,10 +19,12 @@ import {
 	type ImportResult,
 } from "./transfer";
 import { bundleFolderOf, isBundleNote, listBundleFolders, listTextPacks } from "./vault-store";
+import { guardTitleSave, patchDisplayText, refreshBundleTitles } from "./titles";
 import { TextPackView, VIEW_TYPE_TEXTPACK } from "./view";
 
 export default class TextBundlePlugin extends Plugin {
 	settings: TextBundleSettings = DEFAULT_SETTINGS;
+	private restoreDisplayText: (() => void) | null = null;
 	private readonly rows = new BundleRowDecorator((path) => ({
 		single: this.showsAsFile(path),
 		hideExtension: this.settings.hideBundleExtensions,
@@ -37,7 +39,7 @@ export default class TextBundlePlugin extends Plugin {
 		this.registerExtensions(["textpack"], VIEW_TYPE_TEXTPACK);
 		this.addSettingTab(new TextBundleSettingTab(this));
 		this.addCommands();
-		this.registerEvent(this.app.workspace.on("file-menu", (menu, file) => this.addFileMenu(menu, file)));
+		this.registerEvent(this.app.workspace.on("file-menu", (menu, file, source) => this.addFileMenu(menu, file, source)));
 		this.registerEvent(this.app.workspace.on("editor-paste", (event, editor, info) => this.onIncomingFiles(event, editor, info)));
 		this.registerEvent(this.app.workspace.on("editor-drop", (event, editor, info) => this.onIncomingFiles(event, editor, info)));
 		this.applyBundleDisplay();
@@ -46,30 +48,45 @@ export default class TextBundlePlugin extends Plugin {
 			this.registerDomEvent(document, type, (event) => this.onExplorerDrag(event), { capture: true });
 		}
 		this.registerDomEvent(document, "paste", (event) => this.onExplorerPaste(event), { capture: true });
-		this.registerEvent(this.app.workspace.on("file-open", () => this.highlightActiveBundle()));
+		this.restoreDisplayText = patchDisplayText();
+		this.registerDomEvent(document, "blur", (event) => guardTitleSave(this.app, event.target), { capture: true });
+		this.registerDomEvent(document, "keydown", (event) => {
+			if (event.key === "Enter" && !event.isComposing) guardTitleSave(this.app, event.target);
+		}, { capture: true });
+		this.registerEvent(this.app.workspace.on("file-open", () => {
+			this.highlightActiveBundle();
+			refreshBundleTitles(this.app);
+		}));
 		this.registerEvent(this.app.workspace.on("layout-change", () => {
 			this.highlightActiveBundle();
+			refreshBundleTitles(this.app);
 			this.watchExplorers();
 		}));
 		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
 			if (file instanceof TFolder) void this.moveOverrides(oldPath, file.path);
+			if (file instanceof TFile) this.onNoteRenamed(file, oldPath);
+			// Obsidian resets titles to the file's name after a rename; show bundle names again.
+			window.setTimeout(() => refreshBundleTitles(this.app), 0);
 		}));
 		this.registerEvent(this.app.vault.on("delete", (file) => {
 			if (file instanceof TFolder) void this.moveOverrides(file.path, null);
 		}));
-		this.app.workspace.onLayoutReady(() => this.applyBundleDisplay());
+		this.app.workspace.onLayoutReady(() => {
+			this.applyBundleDisplay();
+			refreshBundleTitles(this.app);
+		});
 	}
 
 	onunload(): void {
 		this.app.workspace.detachLeavesOfType(VIEW_TYPE_TEXTPACK);
-		document.body.removeClass(HIDE_EXTENSIONS_CLASS);
 		this.rows.stop();
 		clearBundleHighlight();
+		this.restoreDisplayText?.();
+		refreshBundleTitles(this.app, false);
 	}
 
 	/** Shows .textbundle folders as single files or folders in the file explorer, following settings. */
 	applyBundleDisplay(): void {
-		document.body.toggleClass(HIDE_EXTENSIONS_CLASS, this.settings.hideBundleExtensions);
 		this.watchExplorers();
 		this.rows.refresh();
 		this.highlightActiveBundle();
@@ -101,6 +118,34 @@ export default class TextBundlePlugin extends Plugin {
 		if (!changed) return;
 		this.rows.refresh();
 		await this.saveSettings();
+	}
+
+	/**
+	 * A bundle's note must stay text.md, and the file explorer shows the bundle's name, so
+	 * renaming the note (from its title or tab) renames the bundle instead.
+	 */
+	private onNoteRenamed(file: TFile, oldPath: string): void {
+		const folder = file.parent;
+		if (!folder || !isBundleFolder(folder) || file.extension.toLowerCase() !== "md") return;
+		if (oldPath !== `${folder.path}/text.md`) return;
+		if (file.name.toLowerCase() === "text.md") return;
+		const newName = file.basename.trim();
+		// Rename after Obsidian has finished this rename and updated links for it.
+		window.setTimeout(() => {
+			void this.run(async () => {
+				await this.app.fileManager.renameFile(file, `${folder.path}/text.md`);
+				if (!newName) return;
+				const parent = folder.parent && !folder.parent.isRoot() ? `${folder.parent.path}/` : "";
+				const target = `${parent}${newName}.textbundle`;
+				if (target === folder.path) return;
+				if (this.app.vault.getAbstractFileByPath(target)) {
+					new Notice(`Couldn't rename the TextBundle: ${target} already exists.`);
+					return;
+				}
+				await this.app.fileManager.renameFile(folder, target);
+				refreshBundleTitles(this.app);
+			});
+		}, 0);
 	}
 
 	private watchExplorers(): void {
@@ -325,32 +370,37 @@ export default class TextBundlePlugin extends Plugin {
 		});
 	}
 
-	private addFileMenu(menu: Menu, file: TAbstractFile): void {
+	private addFileMenu(menu: Menu, file: TAbstractFile, source: string): void {
 		if (file instanceof TFile && file.extension.toLowerCase() === "textpack") {
-			menu.addItem((item) => item.setTitle("Unpack and edit").setIcon("package-open").onClick(() => {
-				void this.run(() => this.unpackAndOpen(file));
-			}));
-			menu.addItem((item) => item.setTitle("Import as note").setIcon("import").onClick(() => {
-				void this.run(() => this.importPack(file));
-			}));
+			this.addSubmenu(menu, (sub) => {
+				sub.addItem((item) => item.setTitle("Unpack and edit").setIcon("package-open").onClick(() => {
+					void this.run(() => this.unpackAndOpen(file));
+				}));
+				sub.addItem((item) => item.setTitle("Import as note").setIcon("import").onClick(() => {
+					void this.run(() => this.importPack(file));
+				}));
+			});
 		}
-		if (file instanceof TFolder && file.name.toLowerCase().endsWith(".textbundle")) {
+		if (file instanceof TFolder && isBundleFolder(file)) {
 			const single = this.showsAsFile(file.path);
+			if (single && source === "file-explorer-context-menu") this.makeFileLikeMenu(menu, file);
 			menu.addItem((item) => item
 				.setTitle(single ? "Show as folder" : "Show as single file")
 				.setIcon(single ? "folder-open" : "file-text")
 				.onClick(() => {
 					void this.run(() => this.setShowsAsFile(file, !single));
 				}));
-			menu.addItem((item) => item.setTitle("Open TextBundle").setIcon("folder-open").onClick(() => {
-				void this.run(() => this.openBundle(file));
-			}));
-			menu.addItem((item) => item.setTitle("Pack as TextPack").setIcon("package").onClick(() => {
-				void this.run(() => this.packFolder(file));
-			}));
-			menu.addItem((item) => item.setTitle("Import as note").setIcon("import").onClick(() => {
-				void this.run(() => this.importFolder(file));
-			}));
+			this.addSubmenu(menu, (sub) => {
+				sub.addItem((item) => item.setTitle("Open TextBundle").setIcon("folder-open").onClick(() => {
+					void this.run(() => this.openBundle(file));
+				}));
+				sub.addItem((item) => item.setTitle("Pack as TextPack").setIcon("package").onClick(() => {
+					void this.run(() => this.packFolder(file));
+				}));
+				sub.addItem((item) => item.setTitle("Import as note").setIcon("import").onClick(() => {
+					void this.run(() => this.importFolder(file));
+				}));
+			});
 		}
 		if (file instanceof TFile && file.extension.toLowerCase() === "md") {
 			if (!isBundleNote(file)) {
@@ -358,16 +408,63 @@ export default class TextBundlePlugin extends Plugin {
 					void this.run(() => this.convertNote(file));
 				}));
 			}
-			menu.addItem((item) => item.setTitle("Export as TextBundle").setIcon("folder").onClick(() => {
-				void this.run(() => this.exportActive(file, "textbundle"));
-			}));
-			menu.addItem((item) => item.setTitle("Export as TextPack").setIcon("package").onClick(() => {
-				void this.run(() => this.exportActive(file, "textpack"));
-			}));
-			menu.addItem((item) => item.setTitle("Share as TextPack").setIcon("share").onClick(() => {
-				void this.run(() => this.shareActive(file));
+			this.addSubmenu(menu, (sub) => {
+				sub.addItem((item) => item.setTitle("Export as TextBundle").setIcon("folder").onClick(() => {
+					void this.run(() => this.exportActive(file, "textbundle"));
+				}));
+				sub.addItem((item) => item.setTitle("Export as TextPack").setIcon("package").onClick(() => {
+					void this.run(() => this.exportActive(file, "textpack"));
+				}));
+				sub.addItem((item) => item.setTitle("Share as TextPack").setIcon("share").onClick(() => {
+					void this.run(() => this.shareActive(file));
+				}));
+			});
+		}
+	}
+
+	/**
+	 * A bundle shown as a single file gets a file's menu: the items that create things inside a
+	 * folder (New note, New folder, New canvas, New base and any plugin's additions to that
+	 * section) are dropped, and the open items a note has are added. Items are dropped just
+	 * before the menu appears, so ones that plugins add after this one are caught too.
+	 */
+	private makeFileLikeMenu(menu: Menu, folder: TFolder): void {
+		menu.addItem((item) => item.setSection("open").setTitle("Open in new tab").setIcon("file-plus").onClick(() => {
+			void this.run(() => this.openBundle(folder, "tab"));
+		}));
+		if (Platform.isDesktop) {
+			menu.addItem((item) => item.setSection("open").setTitle("Open to the right").setIcon("separator-vertical").onClick(() => {
+				void this.run(() => this.openBundle(folder, "split"));
 			}));
 		}
+		const inner = menu as unknown as {
+			items?: Array<{ section?: string }>;
+			showAtPosition?: (...args: unknown[]) => unknown;
+		};
+		const show = inner.showAtPosition;
+		if (!Array.isArray(inner.items) || typeof show !== "function") return;
+		inner.showAtPosition = function (this: typeof inner, ...args: unknown[]) {
+			if (Array.isArray(this.items)) {
+				this.items = this.items.filter((item) => !item.section?.startsWith("action-primary"));
+			}
+			return show.apply(this, args);
+		};
+	}
+
+	/**
+	 * Adds a "TextBundle" item whose submenu holds the given items. Submenus aren't in Obsidian's
+	 * public API, so if they're ever missing the items go straight into the menu instead.
+	 */
+	private addSubmenu(menu: Menu, build: (submenu: Menu) => void): void {
+		const setSubmenu = (MenuItem.prototype as unknown as { setSubmenu?: () => Menu }).setSubmenu;
+		if (typeof setSubmenu !== "function") {
+			build(menu);
+			return;
+		}
+		menu.addItem((item) => {
+			item.setTitle("TextBundle").setIcon("package");
+			build(setSubmenu.call(item));
+		});
 	}
 
 	private onIncomingFiles(event: ClipboardEvent | DragEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo): void {
@@ -530,7 +627,6 @@ export default class TextBundlePlugin extends Plugin {
 }
 
 const ACTIVE_BUNDLE_CLASS = "textbundle-is-active";
-const HIDE_EXTENSIONS_CLASS = "textbundle-hide-extensions";
 
 function clearBundleHighlight(): void {
 	document.querySelectorAll(`.${ACTIVE_BUNDLE_CLASS}`).forEach((element) => element.removeClass(ACTIVE_BUNDLE_CLASS));

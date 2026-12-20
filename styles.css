@@ -44,11 +44,12 @@
 	font-weight: var(--nav-item-weight-active);
 }
 
-/* Hide the .textbundle and .textpack extensions in the file explorer, except while renaming. */
+/* Hide the .textbundle extension in the file explorer, except while renaming. */
 .nav-folder-title:not(.is-being-renamed) .textbundle-ext {
 	display: none;
 }
 
-body.textbundle-hide-extensions .nav-file-title[data-path$=".textpack" i] .nav-file-tag {
-	display: none;
+/* The TB tag on a bundle's row, styled by Obsidian's .nav-file-tag. */
+.nav-folder-title .textbundle-tag {
+	flex-shrink: 0;
 }

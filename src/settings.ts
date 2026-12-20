@@ -90,8 +90,8 @@ export class TextBundleSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName("Hide TextBundle and TextPack extensions")
-			.setDesc("In the file explorer, show \"Note\" instead of \"Note.textbundle\", and leave off the TEXTPACK label.")
+			.setName("Hide TextBundle extensions")
+			.setDesc("In the file explorer, show \"Note\" instead of \"Note.textbundle\" for bundles shown as single files. They're marked TB either way, and TextPacks TP.")
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.hideBundleExtensions).onChange(async (value) => {
 					this.plugin.settings.hideBundleExtensions = value;
