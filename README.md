@@ -1,0 +1,50 @@
+# TextBundle
+
+Read and write [TextBundle](https://textbundle.org/spec/) and TextPack files in Obsidian on desktop and iOS.
+
+A TextBundle is a folder (`Note.textbundle`) with `text.md`, `info.json`, and an `assets` folder. A TextPack is that same folder stored as a `.textpack` zip. The plugin uses Obsidian's vault API and a pure-JavaScript zip library, so it does not need Node.js or Electron and can run in the iOS app.
+
+## Editing
+
+Copy a `.textbundle` folder into the vault, then run **Open TextBundle**. The note inside is a normal Markdown file, so edits save back into the bundle on every device, including iPhone and iPad. Pasting or dropping images into that note stores them in `assets/` and inserts a TextBundle link.
+
+A `.textpack` opens with two actions: **Unpack and edit** turns it into a TextBundle folder, and **Import as note** copies the text and attachments out into a normal note. **Pack TextBundle** writes a `.textpack` next to the folder. **Share note as TextPack** sends that zip through the system share sheet, which on iOS can hand it to Files, Mail, or another app.
+
+**Convert to TextBundle**, in a note's right-click menu or the command palette, turns the note into a TextBundle in the same folder. The note moves into the bundle as `text.md`, so links to it from other notes are updated, and the images and files it embeds go into `assets/`. An attachment that no other note or canvas uses is moved into the bundle (the original goes to the trash Obsidian is set to use); one that something else also uses is copied, so the original stays for it.
+
+**Export note as TextBundle** and **Export note as TextPack** package the active note and its embedded files. Linked notes stay as links. The export is saved next to the note, or into the folder set in plugin settings.
+
+In the file explorer, a `.textbundle` folder shows as a single item: its contents are hidden, and clicking it opens the note inside (Cmd/Ctrl-click opens a new tab). Dropping files onto a bundle puts them in its `assets/` folder and embeds them at the end of its note: the files are copied in, and the originals stay where they are. Pasting while a bundle is selected in the file explorer does the same. Notes and folders can't be dropped into a bundle. Turn this off with **Show TextBundles as files** in plugin settings, or right-click one bundle and choose **Show as folder** or **Show as single file** to change just that one. **Hide TextBundle and TextPack extensions** shows a bundle shown as a single file, `Note.textbundle`, as `Note` and drops the TEXTPACK label; the full name comes back while you rename. Search, the quick switcher, and the graph still list the note inside as `text`.
+
+## Installing
+
+Once TextBundle is listed in Obsidian's community plugins, install it from **Settings → Community plugins → Browse** on desktop, iPhone, or iPad.
+
+To install it by hand, download `main.js`, `manifest.json`, and `styles.css` from a release and copy them into the vault at `.obsidian/plugins/textbundle/`. An iCloud vault can be filled in from a Mac. Then turn off Restricted mode and enable TextBundle. TextBundle needs Obsidian 1.6.6 or later.
+
+## iOS
+
+TextPack files can be chosen with **Import TextPack from file**. A TextBundle is a folder, and the iOS file picker cannot select one, so copy the `.textbundle` folder into the vault with the Files app, then use **Open TextBundle** or **Import bundle as note**.
+
+
+## Build
+
+```bash
+npm install
+npm test
+npm run build
+```
+
+For desktop development, symlink this directory into a vault as `.obsidian/plugins/textbundle`, run `npm run dev`, and reload Obsidian.
+
+## Releasing
+
+1. Run `npm version patch` (or `minor` or `major`). This updates `package.json`, `manifest.json`, and `versions.json`, commits, and creates a tag such as `0.1.1`.
+2. Push the commit and the tag: `git push && git push --tags`.
+3. The release workflow builds, tests, and creates a draft release with `main.js`, `manifest.json`, and `styles.css` attached. Open the draft on GitHub and publish it.
+
+The repository's **Settings → Actions → General → Workflow permissions** must be set to **Read and write permissions** for the workflow to create releases.
+
+## Limits
+
+RTF bundles are declined. Reference-style Markdown images are left unchanged. Export places newly collected attachments in `assets/` using their file names. Linked notes are not copied into the bundle.

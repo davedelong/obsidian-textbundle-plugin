@@ -1,0 +1,54 @@
+.textbundle-file-input {
+	position: fixed;
+	left: -100px;
+	top: 0;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+}
+
+.textbundle-import-view {
+	padding: var(--file-margins);
+	max-width: var(--file-line-width);
+	margin: 0 auto;
+}
+
+.textbundle-import-view h2 {
+	margin-top: 0;
+}
+
+.textbundle-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	margin-top: var(--size-4-4);
+}
+
+.textbundle-suggest-path {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+/* .textbundle folders shown as single files in the file explorer. The plugin marks their rows. */
+.nav-folder:has(> .nav-folder-title.textbundle-single) > .nav-folder-children {
+	display: none;
+}
+
+.nav-folder-title.textbundle-single .collapse-icon {
+	visibility: hidden;
+}
+
+.nav-folder-title.textbundle-single.textbundle-is-active {
+	background-color: var(--nav-item-background-active);
+	color: var(--nav-item-color-active);
+	font-weight: var(--nav-item-weight-active);
+}
+
+/* Hide the .textbundle and .textpack extensions in the file explorer, except while renaming. */
+.nav-folder-title:not(.is-being-renamed) .textbundle-ext {
+	display: none;
+}
+
+body.textbundle-hide-extensions .nav-file-title[data-path$=".textpack" i] .nav-file-tag {
+	display: none;
+}
