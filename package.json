@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-textbundle",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Read and write TextBundle and TextPack files in Obsidian, including on iOS.",
 	"main": "main.js",
 	"type": "module",
