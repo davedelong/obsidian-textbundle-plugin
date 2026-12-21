@@ -10,7 +10,11 @@ export interface TextBundleSettings {
 	hideBundleExtensions: boolean;
 	/** Bundles that differ from "Show TextBundles as files", by path: true shows one as a file, false as a folder. */
 	bundleOverrides: Record<string, boolean>;
+	/** What to do when files are pasted or dropped into a note that isn't in a TextBundle. */
+	convertOnAddFiles: ConvertOnAddFiles;
 }
+
+export type ConvertOnAddFiles = "ask" | "always" | "never";
 
 export const DEFAULT_SETTINGS: TextBundleSettings = {
 	exportLocation: "alongside",
@@ -20,6 +24,7 @@ export const DEFAULT_SETTINGS: TextBundleSettings = {
 	bundlesAsFiles: true,
 	hideBundleExtensions: true,
 	bundleOverrides: {},
+	convertOnAddFiles: "ask",
 };
 
 export class TextBundleSettingTab extends PluginSettingTab {
@@ -98,6 +103,21 @@ export class TextBundleSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 					this.plugin.applyBundleDisplay();
 				}),
+			);
+
+		new Setting(containerEl)
+			.setName("When adding files to a regular note")
+			.setDesc("Pasting or dropping files from outside the vault into a note that isn't in a TextBundle can turn the note into one, with the files in its assets folder.")
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("ask", "Ask")
+					.addOption("always", "Always convert")
+					.addOption("never", "Never convert")
+					.setValue(this.plugin.settings.convertOnAddFiles)
+					.onChange(async (value) => {
+						this.plugin.settings.convertOnAddFiles = value === "always" || value === "never" ? value : "ask";
+						await this.plugin.saveSettings();
+					}),
 			);
 	}
 }

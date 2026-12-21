@@ -108,3 +108,21 @@ function indexOf(files: { path: string; name: string; extension: string }[]): Fi
 		},
 	};
 }
+
+test("matches links to TextBundles", async () => {
+	const { bundleLinkFromNoteLink, bundleLinkpath, pickBundlePath } = await import("../src/bundle-linkpath");
+	assert.equal(bundleLinkpath("Trip notes.textbundle"), "Trip notes.textbundle");
+	assert.equal(bundleLinkpath("Trips/Trip notes.TextBundle/"), "Trips/Trip notes.TextBundle");
+	assert.equal(bundleLinkpath(".textbundle"), null);
+	assert.equal(bundleLinkpath("Trip notes"), null);
+	const bundles = ["Trips/Trip notes.textbundle", "Archive/Trip notes.textbundle", "Solo.textbundle"];
+	assert.equal(pickBundlePath("Solo.textbundle", "Notes/a.md", bundles), "Solo.textbundle");
+	assert.equal(pickBundlePath("trip notes.textbundle", "Archive/a.md", bundles), "Archive/Trip notes.textbundle");
+	assert.equal(pickBundlePath("Trip notes.textbundle", "Notes/a.md", bundles), "Trips/Trip notes.textbundle");
+	assert.equal(pickBundlePath("Trips/Trip notes.textbundle", "Notes/a.md", bundles), "Trips/Trip notes.textbundle");
+	assert.equal(pickBundlePath("../Trips/Trip notes.textbundle", "Notes/a.md", bundles), "Trips/Trip notes.textbundle");
+	assert.equal(pickBundlePath("Missing.textbundle", "a.md", bundles), null);
+	assert.equal(bundleLinkFromNoteLink("Trips/Trip notes.textbundle/text"), "Trips/Trip notes.textbundle");
+	assert.equal(bundleLinkFromNoteLink("../Trip notes.textbundle/text.md"), "../Trip notes.textbundle");
+	assert.equal(bundleLinkFromNoteLink("text"), null);
+});

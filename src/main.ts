@@ -1,6 +1,8 @@
-import { Keymap, MarkdownView, Menu, MenuItem, Notice, Platform, Plugin, TFile, TFolder, type Editor, type MarkdownFileInfo, type PaneType, type TAbstractFile } from "obsidian";
+import { type EditorPosition, Keymap, MarkdownView, Menu, MenuItem, Notice, Platform, Plugin, TFile, TFolder, type Editor, type MarkdownFileInfo, type PaneType, type TAbstractFile } from "obsidian";
 import { assetCandidates, BundleRowDecorator, bundleRowAt, isBundleFolder, draggedVaultItems, focusedExplorerBundle, showDropHover, vaultFilesOnClipboard } from "./explorer";
-import { copyVaultFilesToAssets, embedAssetsInNote, filesFromTransfer, pasteIntoBundle, saveFilesToAssets } from "./paste";
+import { addAsAttachments, copyVaultFilesToAssets, embedAssetsInNote, filesFromTransfer, insertionPoint, pasteIntoBundle, replaceMarkerWithAssets, saveFilesToAssets } from "./paste";
+import { askToConvert } from "./convert-prompt";
+import { patchBundleLinks, watchBundleLinks } from "./bundle-links";
 import { bundleFromPickedFiles, pickFiles } from "./picker";
 import { DEFAULT_SETTINGS, TextBundleSettingTab, type TextBundleSettings } from "./settings";
 import { shareBytes } from "./share";
@@ -25,6 +27,7 @@ import { TextPackView, VIEW_TYPE_TEXTPACK } from "./view";
 export default class TextBundlePlugin extends Plugin {
 	settings: TextBundleSettings = DEFAULT_SETTINGS;
 	private restoreDisplayText: (() => void) | null = null;
+	private restoreBundleLinks: (() => void) | null = null;
 	private readonly rows = new BundleRowDecorator((path) => ({
 		single: this.showsAsFile(path),
 		hideExtension: this.settings.hideBundleExtensions,
@@ -49,6 +52,8 @@ export default class TextBundlePlugin extends Plugin {
 		}
 		this.registerDomEvent(document, "paste", (event) => this.onExplorerPaste(event), { capture: true });
 		this.restoreDisplayText = patchDisplayText();
+		this.restoreBundleLinks = patchBundleLinks(this.app);
+		watchBundleLinks(this.app, (ref) => this.registerEvent(ref));
 		this.registerDomEvent(document, "blur", (event) => guardTitleSave(this.app, event.target), { capture: true });
 		this.registerDomEvent(document, "keydown", (event) => {
 			if (event.key === "Enter" && !event.isComposing) guardTitleSave(this.app, event.target);
@@ -82,6 +87,7 @@ export default class TextBundlePlugin extends Plugin {
 		this.rows.stop();
 		clearBundleHighlight();
 		this.restoreDisplayText?.();
+		this.restoreBundleLinks?.();
 		refreshBundleTitles(this.app, false);
 	}
 
@@ -250,6 +256,7 @@ export default class TextBundlePlugin extends Plugin {
 	async loadSettings(): Promise<void> {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 		this.settings.bundleOverrides = { ...this.settings.bundleOverrides };
+		if (!["ask", "always", "never"].includes(this.settings.convertOnAddFiles)) this.settings.convertOnAddFiles = "ask";
 	}
 
 	async saveSettings(): Promise<void> {
@@ -467,20 +474,79 @@ export default class TextBundlePlugin extends Plugin {
 		});
 	}
 
+	/**
+	 * Files pasted or dropped into a bundle's note go into its assets folder. Into another note,
+	 * they can turn it into a bundle first, following the "When adding files to a regular note"
+	 * setting; with "Never convert", Obsidian handles them as usual.
+	 */
 	private onIncomingFiles(event: ClipboardEvent | DragEvent, editor: Editor, info: MarkdownView | MarkdownFileInfo): void {
+		if (event.defaultPrevented) return;
 		const host = info.file;
-		if (!(host instanceof TFile) || !isBundleNote(host) || !host.parent) return;
+		if (!(host instanceof TFile) || host.extension.toLowerCase() !== "md") return;
+		const inBundle = isBundleNote(host);
+		if (!inBundle && this.settings.convertOnAddFiles === "never") return;
 		const transfer = "clipboardData" in event ? event.clipboardData : event.dataTransfer;
 		const files = filesFromTransfer(transfer);
 		if (files.length === 0) return;
 		event.preventDefault();
 		event.stopPropagation();
-		const folder = host.parent;
+		const at = insertionPoint(event, editor);
 		void this.run(async () => {
-			const count = await pasteIntoBundle(this.app, folder, editor, files);
-			if (count === 1) new Notice("Saved the file into the bundle's assets folder.");
-			else if (count > 1) new Notice(`Saved ${count} files into the bundle's assets folder.`);
+			if (!inBundle) {
+				await this.addFilesToRegularNote(host, editor, info, files, at);
+				return;
+			}
+			if (!host.parent) return;
+			const count = await pasteIntoBundle(this.app, host.parent, editor, files, at);
+			this.noticeSaved(count);
 		});
+	}
+
+	private async addFilesToRegularNote(note: TFile, editor: Editor, info: MarkdownView | MarkdownFileInfo, files: File[], at: EditorPosition): Promise<void> {
+		let action: "convert" | "normal" = "convert";
+		if (this.settings.convertOnAddFiles === "ask") {
+			const answer = await askToConvert(this.app, note.basename, files.map((file) => file.name || "the file"));
+			if (!answer) return;
+			action = answer.action;
+			if (answer.remember) {
+				this.settings.convertOnAddFiles = action === "convert" ? "always" : "never";
+				await this.saveSettings();
+			}
+		}
+		if (action === "normal") {
+			await addAsAttachments(this.app, note, editor, files, at);
+			return;
+		}
+		// Mark the spot, since converting rewrites the note's links and shifts positions in it.
+		const marker = `%%textbundle-insert-${Date.now().toString(36)}%%`;
+		editor.replaceRange(marker, at);
+		if (info instanceof MarkdownView) await info.save();
+		const name = note.basename;
+		let result: Awaited<ReturnType<typeof convertNoteToBundle>>;
+		try {
+			result = await convertNoteToBundle(this.app, note);
+		} catch (error) {
+			const text = editor.getValue();
+			const index = text.indexOf(marker);
+			if (index >= 0) editor.replaceRange("", editor.offsetToPos(index), editor.offsetToPos(index + marker.length));
+			throw error;
+		}
+		const folder = note.parent;
+		let names: string[] = [];
+		try {
+			if (folder) names = await saveFilesToAssets(this.app, folder, files);
+		} finally {
+			// Swap the marker for the embeds, or just remove it if saving the files failed.
+			await replaceMarkerWithAssets(this.app, note, marker, names);
+		}
+		new Notice(`Converted ${name} to ${result.path} and added ${names.length === 1 ? names[0] : `${names.length} files`}.`);
+		this.noticeMissing(result.missing);
+		this.applyBundleDisplay();
+	}
+
+	private noticeSaved(count: number): void {
+		if (count === 1) new Notice("Saved the file into the bundle's assets folder.");
+		else if (count > 1) new Notice(`Saved ${count} files into the bundle's assets folder.`);
 	}
 
 	private async exportActive(file: TFile, format: "textbundle" | "textpack"): Promise<void> {
