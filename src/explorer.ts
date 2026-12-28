@@ -26,9 +26,12 @@ export function isBundleFolder(file: TAbstractFile | null): file is TFolder {
 
 /** The bundle folder row in the file explorer that an event happened on, if any. */
 export function bundleRowAt(app: App, target: EventTarget | null): { folder: TFolder; row: HTMLElement } | null {
-	if (!(target instanceof Element)) return null;
-	const row = target.closest(".nav-folder-title");
-	if (!(row instanceof HTMLElement)) return null;
+	// On iPhone the sidebar is a separate web view with its own Element class, so instanceof would
+	// wrongly fail here; check for the method instead.
+	const element = target as Partial<Element> | null;
+	if (typeof element?.closest !== "function") return null;
+	const row = element.closest<HTMLElement>(".nav-folder-title");
+	if (!row) return null;
 	if (!row.closest('.workspace-leaf-content[data-type="file-explorer"]')) return null;
 	const path = row.dataset.path;
 	if (!path || !path.toLowerCase().endsWith(".textbundle")) return null;
@@ -129,7 +132,7 @@ function splitTitle(element: HTMLElement): void {
 	const [first, second, extra] = Array.from(element.childNodes);
 	const alreadySplit = !extra
 		&& first?.nodeType === Node.TEXT_NODE && first.textContent === stem
-		&& second instanceof HTMLElement && second.hasClass(EXTENSION_CLASS) && second.textContent === match[0];
+		&& second === element.querySelector(`:scope > .${EXTENSION_CLASS}`) && second?.textContent === match[0];
 	if (alreadySplit) return;
 	element.empty();
 	element.appendText(stem);

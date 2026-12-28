@@ -28,6 +28,7 @@ export default class TextBundlePlugin extends Plugin {
 	settings: TextBundleSettings = DEFAULT_SETTINGS;
 	private restoreDisplayText: (() => void) | null = null;
 	private restoreBundleLinks: (() => void) | null = null;
+	private readonly listeningExplorers = new WeakSet<HTMLElement>();
 	private readonly rows = new BundleRowDecorator((path) => ({
 		single: this.showsAsFile(path),
 		hideExtension: this.settings.hideBundleExtensions,
@@ -46,10 +47,6 @@ export default class TextBundlePlugin extends Plugin {
 		this.registerEvent(this.app.workspace.on("editor-paste", (event, editor, info) => this.onIncomingFiles(event, editor, info)));
 		this.registerEvent(this.app.workspace.on("editor-drop", (event, editor, info) => this.onIncomingFiles(event, editor, info)));
 		this.applyBundleDisplay();
-		this.registerDomEvent(document, "click", (event) => this.onExplorerClick(event), { capture: true });
-		for (const type of ["dragenter", "dragover", "drop"] as const) {
-			this.registerDomEvent(document, type, (event) => this.onExplorerDrag(event), { capture: true });
-		}
 		this.registerDomEvent(document, "paste", (event) => this.onExplorerPaste(event), { capture: true });
 		this.restoreDisplayText = patchDisplayText();
 		this.restoreBundleLinks = patchBundleLinks(this.app);
@@ -85,7 +82,7 @@ export default class TextBundlePlugin extends Plugin {
 	onunload(): void {
 		this.app.workspace.detachLeavesOfType(VIEW_TYPE_TEXTPACK);
 		this.rows.stop();
-		clearBundleHighlight();
+		clearBundleHighlight(this.explorerContainers());
 		this.restoreDisplayText?.();
 		this.restoreBundleLinks?.();
 		refreshBundleTitles(this.app, false);
@@ -154,10 +151,25 @@ export default class TextBundlePlugin extends Plugin {
 		}, 0);
 	}
 
+	/**
+	 * Listens on each file explorer rather than on the document: on iPhone, Obsidian moves the
+	 * sidebar into its own web view, whose events never reach the main document. Listeners on the
+	 * explorer move with it.
+	 */
 	private watchExplorers(): void {
-		for (const leaf of this.app.workspace.getLeavesOfType("file-explorer")) {
-			this.rows.watch(leaf.view.containerEl);
+		for (const container of this.explorerContainers()) {
+			this.rows.watch(container);
+			if (this.listeningExplorers.has(container)) continue;
+			this.listeningExplorers.add(container);
+			this.registerDomEvent(container, "click", (event) => this.onExplorerClick(event), { capture: true });
+			for (const type of ["dragenter", "dragover", "drop"] as const) {
+				this.registerDomEvent(container, type, (event) => this.onExplorerDrag(event), { capture: true });
+			}
 		}
+	}
+
+	private explorerContainers(): HTMLElement[] {
+		return this.app.workspace.getLeavesOfType("file-explorer").map((leaf) => leaf.view.containerEl);
 	}
 
 	private onExplorerClick(event: MouseEvent): void {
@@ -244,13 +256,16 @@ export default class TextBundlePlugin extends Plugin {
 	}
 
 	private highlightActiveBundle(): void {
-		clearBundleHighlight();
+		const explorers = this.explorerContainers();
+		clearBundleHighlight(explorers);
 		const active = this.app.workspace.getActiveFile();
 		if (!active || !isBundleNote(active) || !active.parent) return;
 		const bundlePath = active.parent.path;
-		document.querySelectorAll<HTMLElement>(".nav-folder-title[data-path]").forEach((element) => {
-			if (element.dataset.path === bundlePath) element.addClass(ACTIVE_BUNDLE_CLASS);
-		});
+		for (const explorer of explorers) {
+			explorer.querySelectorAll<HTMLElement>(".nav-folder-title[data-path]").forEach((element) => {
+				if (element.dataset.path === bundlePath) element.addClass(ACTIVE_BUNDLE_CLASS);
+			});
+		}
 	}
 
 	async loadSettings(): Promise<void> {
@@ -694,8 +709,10 @@ export default class TextBundlePlugin extends Plugin {
 
 const ACTIVE_BUNDLE_CLASS = "textbundle-is-active";
 
-function clearBundleHighlight(): void {
-	document.querySelectorAll(`.${ACTIVE_BUNDLE_CLASS}`).forEach((element) => element.removeClass(ACTIVE_BUNDLE_CLASS));
+function clearBundleHighlight(explorers: HTMLElement[]): void {
+	for (const explorer of explorers) {
+		explorer.querySelectorAll(`.${ACTIVE_BUNDLE_CLASS}`).forEach((element) => element.removeClass(ACTIVE_BUNDLE_CLASS));
+	}
 }
 
 function activeMarkdown(app: TextBundlePlugin["app"]): TFile | null {
