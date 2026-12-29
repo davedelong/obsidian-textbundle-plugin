@@ -3,6 +3,7 @@ import { assetCandidates, BundleRowDecorator, bundleRowAt, isBundleFolder, dragg
 import { addAsAttachments, copyVaultFilesToAssets, embedAssetsInNote, filesFromTransfer, insertionPoint, pasteIntoBundle, replaceMarkerWithAssets, saveFilesToAssets } from "./paste";
 import { askToConvert } from "./convert-prompt";
 import { patchBundleLinks, watchBundleLinks } from "./bundle-links";
+import { patchExplorerSort, resortExplorer } from "./explorer-sort";
 import { bundleFromPickedFiles, pickFiles } from "./picker";
 import { DEFAULT_SETTINGS, TextBundleSettingTab, type TextBundleSettings } from "./settings";
 import { shareBytes } from "./share";
@@ -29,6 +30,8 @@ export default class TextBundlePlugin extends Plugin {
 	private restoreDisplayText: (() => void) | null = null;
 	private restoreBundleLinks: (() => void) | null = null;
 	private readonly listeningExplorers = new WeakSet<HTMLElement>();
+	/** The file explorers whose sorting is changed, with how to undo each. */
+	private readonly sortedExplorers = new Map<object, () => void>();
 	private readonly rows = new BundleRowDecorator((path) => ({
 		single: this.showsAsFile(path),
 		hideExtension: this.settings.hideBundleExtensions,
@@ -83,6 +86,8 @@ export default class TextBundlePlugin extends Plugin {
 		this.app.workspace.detachLeavesOfType(VIEW_TYPE_TEXTPACK);
 		this.rows.stop();
 		clearBundleHighlight(this.explorerContainers());
+		for (const restore of this.sortedExplorers.values()) restore();
+		this.sortedExplorers.clear();
 		this.restoreDisplayText?.();
 		this.restoreBundleLinks?.();
 		refreshBundleTitles(this.app, false);
@@ -92,6 +97,7 @@ export default class TextBundlePlugin extends Plugin {
 	applyBundleDisplay(): void {
 		this.watchExplorers();
 		this.rows.refresh();
+		for (const view of this.sortedExplorers.keys()) resortExplorer(view);
 		this.highlightActiveBundle();
 	}
 
@@ -157,6 +163,7 @@ export default class TextBundlePlugin extends Plugin {
 	 * explorer move with it.
 	 */
 	private watchExplorers(): void {
+		this.sortExplorers();
 		for (const container of this.explorerContainers()) {
 			this.rows.watch(container);
 			if (this.listeningExplorers.has(container)) continue;
@@ -165,6 +172,19 @@ export default class TextBundlePlugin extends Plugin {
 			for (const type of ["dragenter", "dragover", "drop"] as const) {
 				this.registerDomEvent(container, type, (event) => this.onExplorerDrag(event), { capture: true });
 			}
+		}
+	}
+
+	/** Sorts bundles shown as files among the files, in every open file explorer. */
+	private sortExplorers(): void {
+		const views = new Set<object>(this.app.workspace.getLeavesOfType("file-explorer").map((leaf) => leaf.view));
+		for (const view of [...this.sortedExplorers.keys()]) {
+			if (!views.has(view)) this.sortedExplorers.delete(view);
+		}
+		for (const view of views) {
+			if (this.sortedExplorers.has(view)) continue;
+			this.sortedExplorers.set(view, patchExplorerSort(view, (file): file is TFolder =>
+				isBundleFolder(file) && this.showsAsFile(file.path)));
 		}
 	}
 
