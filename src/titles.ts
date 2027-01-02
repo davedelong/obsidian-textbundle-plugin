@@ -1,4 +1,5 @@
-import { MarkdownView, TFile, type App, type TAbstractFile } from "obsidian";
+import { FileValue, MarkdownView, TFile, type App, type TAbstractFile } from "obsidian";
+import { patch } from "./patch";
 import { isBundleNote } from "./vault-store";
 
 /*
@@ -32,6 +33,27 @@ export function patchDisplayText(): () => void {
 	proto.getDisplayText = patched;
 	return () => {
 		if (proto.getDisplayText === patched) proto.getDisplayText = original;
+	};
+}
+
+/**
+ * Names a bundle's note after its bundle where Obsidian lists files: bases, and smaller places
+ * such as bookmarks and drag labels. They use TFile.getShortName, which isn't public. A base's
+ * "file base name" property reads the file directly, so it's sent to "file name", which for a
+ * note is the same thing. FileValue only exists in Obsidian 1.10 and later.
+ */
+export function patchFileNames(): () => void {
+	const restoreShortName = patch(TFile.prototype as unknown as Record<string, unknown>, "getShortName", (original) => function (this: TFile): unknown {
+		return bundleTitle(this) ?? original.call(this);
+	});
+	const values = typeof FileValue === "function" ? FileValue.prototype as unknown as Record<string, unknown> : {};
+	const restoreBaseName = patch(values, "objectAccess", (original) => function (this: { file?: TFile }, key: string): unknown {
+		const named = String(key).toLowerCase() === "basename" && bundleTitle(this.file) !== null;
+		return original.call(this, named ? "name" : key);
+	});
+	return () => {
+		restoreBaseName();
+		restoreShortName();
 	};
 }
 

@@ -22,12 +22,13 @@ import {
 	type ImportResult,
 } from "./transfer";
 import { bundleFolderOf, isBundleNote, listBundleFolders, listTextPacks } from "./vault-store";
-import { guardTitleSave, patchDisplayText, refreshBundleTitles } from "./titles";
+import { guardTitleSave, patchDisplayText, patchFileNames, refreshBundleTitles } from "./titles";
 import { TextPackView, VIEW_TYPE_TEXTPACK } from "./view";
 
 export default class TextBundlePlugin extends Plugin {
 	settings: TextBundleSettings = DEFAULT_SETTINGS;
 	private restoreDisplayText: (() => void) | null = null;
+	private restoreFileNames: (() => void) | null = null;
 	private restoreBundleLinks: (() => void) | null = null;
 	private readonly listeningExplorers = new WeakSet<HTMLElement>();
 	/** The file explorers whose sorting is changed, with how to undo each. */
@@ -52,6 +53,7 @@ export default class TextBundlePlugin extends Plugin {
 		this.applyBundleDisplay();
 		this.registerDomEvent(document, "paste", (event) => this.onExplorerPaste(event), { capture: true });
 		this.restoreDisplayText = patchDisplayText();
+		this.restoreFileNames = patchFileNames();
 		this.restoreBundleLinks = patchBundleLinks(this.app);
 		watchBundleLinks(this.app, (ref) => this.registerEvent(ref));
 		this.registerDomEvent(document, "blur", (event) => guardTitleSave(this.app, event.target), { capture: true });
@@ -89,6 +91,7 @@ export default class TextBundlePlugin extends Plugin {
 		for (const restore of this.sortedExplorers.values()) restore();
 		this.sortedExplorers.clear();
 		this.restoreDisplayText?.();
+		this.restoreFileNames?.();
 		this.restoreBundleLinks?.();
 		refreshBundleTitles(this.app, false);
 	}
